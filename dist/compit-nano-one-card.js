@@ -1,5 +1,5 @@
 /*
- * compit-nano-one-card  v2.14
+ * compit-nano-one-card  v2.15
  * Karta Home Assistant dla rekuperacji sterowanej przez Compit Nano One (RS485, protokol C14),
  * czytanej przez ESP z ESPHome. Jeden plik, bez zaleznosci.
  *
@@ -21,7 +21,8 @@
  * Jesli encji nie ma w podanej domenie, karta szuka tej samej koncowki w innych domenach.
  */
 (() => {
-const VERSION = 'v2.14';
+const VERSION = 'v2.15';
+// v2.15: ODZYSK zawsze w W - bez encji z ESP liczy karta: 0,34 x 300 m3/h (albo wydajnosc z ESP) x % wentylatora x roznica temperatur
 // v2.14: kafelki Sprawnosc (pod Wywiewem) i Odzysk ciepla (pod Wyrzutem) na schemacie + rubryczka "Nieobecnosc"
 //        w zakladce Rekuperator (skrot do "nikogo nie ma w strefie 1" sterownika: tryb + % nawiewu / wywiewu)
 // v2.4: Leaflet z unpkg jako zapas, gdy mapa HA (ha-map) nie wstanie
@@ -841,13 +842,24 @@ class CompitNanoOneCard extends HTMLElement {
     return { v, txt: Math.round(v) + ' %', eid, how: 'liczone w karcie' };
   }
 
-  // v2.14: odzysk ciepla w W - tylko z ESP (YAML v1.9), bo potrzebuje wydajnosci centrali w m3/h
+  // v2.14: odzysk ciepla w W z ESP (YAML v1.9+); v2.15: bez niego liczony tu tym samym wzorem,
+  // przeplyw = wydajnosc max (encja z ESP, a jak brak/0 - 300 m3/h) x % wentylatora
   _odzyskNow() {
     const s = this._st('odzysk'), m = this._st('wyd_max');
-    if (s && !BAD.includes(s.state)) { const v = num(s); return { v, txt: v === null ? '—' : (v >= 1000 ? (v / 1000).toFixed(2).replace('.', ',') + ' kW' : Math.round(v) + ' W'), eid: s.entity_id }; }
-    if (!s) return { v: null, txt: 'YAML v1.9', eid: null };
-    if (m && num(m) !== null && num(m) <= 0) return { v: null, txt: 'wpisz m³/h', eid: m.entity_id };
-    return { v: null, txt: '—', eid: s.entity_id };
+    const fmtW = (v) => v >= 1000 ? (v / 1000).toFixed(2).replace('.', ',') + ' kW' : Math.round(v) + ' W';
+    if (s && !BAD.includes(s.state) && num(s) !== null) return { v: num(s), txt: fmtW(num(s)), eid: s.entity_id };
+    const eid = s ? s.entity_id : m ? m.entity_id : null;
+    if (this._st('bypass') && this._st('bypass').state === 'on') return { v: 0, txt: '0 W', eid };
+    const vm = m && num(m) !== null && num(m) > 0 ? num(m) : 300;
+    const tc = num(this._st('t_czerpnia')), tn = num(this._st('t_nawiew')), tx = num(this._st('t_wyrzutnia'));
+    const tw = num(this._st('t_wywiew')) !== null ? num(this._st('t_wywiew')) : num(this._st('t_pokoj'));
+    const fN = num(this._st('went_nawiew')), fW = num(this._st('went_wywiew'));
+    let p = null;
+    if (tn !== null && tc !== null && fN !== null) p = 0.34 * vm * fN / 100 * (tn - tc);
+    else if (tc !== null && tw !== null && tx !== null && fW !== null) p = 0.34 * vm * fW / 100 * (tw - tx);
+    if (p === null) return { v: null, txt: '—', eid };
+    p = Math.max(0, p);
+    return { v: p, txt: fmtW(p), eid };
   }
 
   // v2.14: rubryczka "Nieobecnosc" - te same ustawienia co "3. Nikogo nie ma w strefie" w zakladce Strefy
