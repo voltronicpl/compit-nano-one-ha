@@ -1,5 +1,5 @@
 /*
- * compit-nano-one-card  v2.13
+ * compit-nano-one-card  v2.14
  * Karta Home Assistant dla rekuperacji sterowanej przez Compit Nano One (RS485, protokol C14),
  * czytanej przez ESP z ESPHome. Jeden plik, bez zaleznosci.
  *
@@ -21,7 +21,9 @@
  * Jesli encji nie ma w podanej domenie, karta szuka tej samej koncowki w innych domenach.
  */
 (() => {
-const VERSION = 'v2.13';
+const VERSION = 'v2.14';
+// v2.14: kafelki Sprawnosc (pod Wywiewem) i Odzysk ciepla (pod Wyrzutem) na schemacie + rubryczka "Nieobecnosc"
+//        w zakladce Rekuperator (skrot do "nikogo nie ma w strefie 1" sterownika: tryb + % nawiewu / wywiewu)
 // v2.4: Leaflet z unpkg jako zapas, gdy mapa HA (ha-map) nie wstanie
 // v2.6: kilka CDN po kolei, podklad OpenStreetMap bez klucza API
 const LEAFLET_CDN = ['https://unpkg.com/leaflet@1.9.4/dist/', 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/'];
@@ -80,6 +82,8 @@ const DEFAULT_E = {
   harmonogram:  ['sensor', 'harmonogram',                'Harmonogram',      ''],
   bieg_zadany:  ['sensor', 'bieg_zadany',                'Bieg zadany',      ''],
   sprawnosc:    ['sensor', 'sprawnosc_odzysku',          'Sprawność odzysku','%'],
+  odzysk:       ['sensor', 'odzysk_ciepla',              'Odzysk ciepła',    'W'],     // v2.14, YAML v1.9
+  wyd_max:      ['number', 'wydajnosc_max_centrali',     'Wydajność max centrali', 'm³/h'], // v2.14, YAML v1.9
   godziny_pracy:['sensor', 'godziny_pracy',              'Godziny pracy',    'h'],
   wersja_nano:  ['sensor', 'wersja_nano_one',            'Wersja Nano One',  ''],
   // v1.1: stany i tryby z YAML v1.3
@@ -177,6 +181,8 @@ const ICO = {
   clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   phone:'<path d="M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 18h2"/>',
   map:  '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14"/>',
+  pct:  '<circle cx="12" cy="12" r="9"/><path d="M8.5 15.5l7-7"/><circle cx="9" cy="9" r="1.3"/><circle cx="15" cy="15" r="1.3"/>',
+  heat: '<path d="M7 20c-2-3 2-5 0-8s2-5 0-8M12 20c-2-3 2-5 0-8s2-5 0-8M17 20c-2-3 2-5 0-8s2-5 0-8"/>',
 };
 const ico = (k, cls) => `<svg viewBox="0 0 24 24" class="ico ${cls || ''}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICO[k]}</svg>`;
 const fmtT = (v) => v === null ? '—' : v.toFixed(1).replace('.', ',') + '°C';
@@ -577,6 +583,7 @@ class CompitNanoOneCard extends HTMLElement {
       this._render();
     }));
     if (this._tab === 'harmonogram' || this._tab === 'strefy') { this._loadCfg(); this._wirePlan(); }
+    else if (this._tab === 'rekuperator' && this._draft) this._wirePlan();   // v2.14: rubryczka Nieobecnosc
     this.shadowRoot.querySelectorAll('[data-wnow]').forEach((b) => b.addEventListener('click', () => {
       if (!this._hass.states[TIMER]) { this._flashMsg(false, 'Najpierw kliknij „Zapisz w HA” w Strefach (brak ' + TIMER + ')'); return; }
       this._hass.callService('script', 'turn_on', { entity_id: TIMER });
@@ -774,6 +781,14 @@ class CompitNanoOneCard extends HTMLElement {
         <text x="${x + 70}" y="${y + 31}" class="hlbl">${label}${q}</text>
         <text x="${x + 70}" y="${y + 61}" class="hval ${s && BAD.includes(s.state) ? 'nos' : ''}">${s && !BAD.includes(s.state) ? fmtT(v) : s ? 'brak czujnika' : '—'}</text></g>`;
     };
+    // v2.14: kafelek z gotowym tekstem (sprawnosc %, odzysk W)
+    const vtile = (eid, x, y, icon, cls, label, val, dim) => `<g class="lnk" ${eid ? `data-e="${esc(eid)}"` : ''}>
+        <rect x="${x}" y="${y}" width="172" height="78" rx="14" class="htile"/>
+        <g transform="translate(${x + 14} ${y + 23}) scale(1.35)" class="${cls}"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICO[icon]}</g></g>
+        <line x1="${x + 58}" y1="${y + 18}" x2="${x + 58}" y2="${y + 60}" class="hsep"/>
+        <text x="${x + 70}" y="${y + 31}" class="hlbl">${label}</text>
+        <text x="${x + 70}" y="${y + 61}" class="hval ${dim ? 'nos' : ''}">${val}</text></g>`;
+    const ef = this._effNow(), od = this._odzyskNow();
     // osmiokat wymiennika
     const cx = 320, cy = 150, R = 74;
     const oct = Array.from({ length: 8 }, (_, i) => { const a = Math.PI / 8 + i * Math.PI / 4; return (cx + R * Math.cos(a)).toFixed(1) + ',' + (cy + R * Math.sin(a)).toFixed(1); }).join(' ');
@@ -786,7 +801,7 @@ class CompitNanoOneCard extends HTMLElement {
       <g data-fan="${k}" transform="rotate(${this._anim ? this._anim[k].ang.toFixed(1) : 0})"><path d="M0 -17 C8 -15 7 -4 0 0 C-7 -4 -8 -15 0 -17Z M14.7 8.5 C10.5 15.5 1 11 0 0 C10 -1 17 3 14.7 8.5Z M-14.7 8.5 C-17 3 -10 -1 0 0 C-1 11 -10.5 15.5 -14.7 8.5Z" class="hblade"/></g><circle r="4" class="hhub"/></g>`;
     const arrows = (x, y, cls) => `<text x="${x}" y="${y + 6}" text-anchor="middle" class="harr ${cls} ${run ? 'blink' : ''}">›››</text>`;
     return `
-      <svg viewBox="0 0 640 300" class="hero" role="img" aria-label="Schemat rekuperatora">
+      <svg viewBox="0 0 640 362" class="hero" role="img" aria-label="Schemat rekuperatora">
         <defs>
           <filter id="glow" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
           <pattern id="hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><line x1="0" y1="0" x2="0" y2="9" class="hhatch"/></pattern>
@@ -805,7 +820,62 @@ class CompitNanoOneCard extends HTMLElement {
         ${tile('t_wywiew', 8, 187, 'home', 'warm', 'WYWIEW')}
         ${tile('t_nawiew', 460, 35, 'waves', 'cold', 'NAWIEW')}
         ${tile('t_wyrzutnia', 460, 187, 'exit', 'warm', 'WYRZUT')}
+        ${vtile(ef.eid, 8, 278, 'pct', 'warm', 'SPRAWNOŚĆ', ef.txt, ef.v === null)}
+        ${vtile(od.eid, 460, 278, 'heat', 'warm', 'ODZYSK', od.txt, od.v === null)}
       </svg>`;
+  }
+
+  // v2.14: sprawnosc odzysku: sensor z ESP (YAML v1.9), a bez niego liczona tu tym samym wzorem.
+  // Wywiew = czujnik wywiewu, a jak go brak - temp. pokojowa. Bez czujnika nawiewu: (wywiew - wyrzut) / (wywiew - czerpnia).
+  _effNow() {
+    const s = this._st('sprawnosc');
+    if (s && !BAD.includes(s.state)) { const v = num(s); return { v, txt: v === null ? '—' : Math.round(v) + ' %', eid: s.entity_id, how: 'z ESP' }; }
+    const tc = num(this._st('t_czerpnia')), tn = num(this._st('t_nawiew')), tx = num(this._st('t_wyrzutnia'));
+    const tw = num(this._st('t_wywiew')) !== null ? num(this._st('t_wywiew')) : num(this._st('t_pokoj'));
+    const eid = s ? s.entity_id : null;
+    if (this._st('bypass') && this._st('bypass').state === 'on') return { v: null, txt: 'bypass', eid, why: 'bypass otwarty – wymiennik omijany' };
+    if (tc === null || tw === null || (tn === null && tx === null)) return { v: null, txt: '—', eid, why: 'brak temperatur' };
+    if (Math.abs(tw - tc) < 3) return { v: null, txt: '—', eid, why: 'za mała różnica temperatur' };
+    const e = tn !== null ? (tn - tc) / (tw - tc) : (tw - tx) / (tw - tc);
+    const v = Math.max(0, Math.min(100, e * 100));
+    return { v, txt: Math.round(v) + ' %', eid, how: 'liczone w karcie' };
+  }
+
+  // v2.14: odzysk ciepla w W - tylko z ESP (YAML v1.9), bo potrzebuje wydajnosci centrali w m3/h
+  _odzyskNow() {
+    const s = this._st('odzysk'), m = this._st('wyd_max');
+    if (s && !BAD.includes(s.state)) { const v = num(s); return { v, txt: v === null ? '—' : (v >= 1000 ? (v / 1000).toFixed(2).replace('.', ',') + ' kW' : Math.round(v) + ' W'), eid: s.entity_id }; }
+    if (!s) return { v: null, txt: 'YAML v1.9', eid: null };
+    if (m && num(m) !== null && num(m) <= 0) return { v: null, txt: 'wpisz m³/h', eid: m.entity_id };
+    return { v: null, txt: '—', eid: s.entity_id };
+  }
+
+  // v2.14: rubryczka "Nieobecnosc" - te same ustawienia co "3. Nikogo nie ma w strefie" w zakladce Strefy
+  // (z.0.ltryb / lpn / lpw). Dziala przez sterownik HA: nikogo w strefie 1 -> ten tryb i %, bez wietrzenia,
+  // cykli, regul i harmonogramu; ktos wjedzie -> wietrzenie wjazdu i normalny harmonogram.
+  _renderNieob() {
+    if (!this._draft) { this._loadCfg(); return `<div class="plan z1h nieob"><div class="sublbl">${ico('home')} Nieobecność</div><div class="small mute">Wczytuję ustawienia sterownika…</div></div>`; }
+    const c = this._draft, z = c.z[0], W = this._wt();
+    const ctl = this._ctlEnt();
+    const n = c.phones.filter((id) => this._phoneInfo(id).inZ[0]).length;
+    const gl = !!this._gearOf(z.ltryb);
+    let st;
+    if (!z.on || !c.phones.length) st = '<span class="warn">Strefa 1 albo telefony nie są ustawione – ustaw w zakładce Strefy.</span>';
+    else st = n > 0 ? `teraz: <b>ktoś jest</b> (${n} tel. w strefie 1)` : 'teraz: <b class="aon">nikogo nie ma – Nieobecność</b>';
+    const ctlTxt = !ctl ? ' · <span class="warn">sterownik jeszcze nie zapisany</span>' : ctl.state === 'on' ? '' : ' · <span class="warn">sterownik wył. (włącz „Strefa” w PROGRAM)</span>';
+    const yb = c.wyj.on ? `<div class="small warn">Uwaga: włączone „Wietrzenie po wyjeździe” (${esc(c.wyj.min)} min) – zaraz po wyjeździe najpierw wietrzy. Bez wietrzenia: odznacz.</div>
+      <label class="tgl small"><input type="checkbox" data-bind="wyj.on" data-rr checked> Wietrzenie po wyjeździe</label>` : '';
+    return `<div class="plan z1h nieob" data-form>
+      <div class="sublbl">${ico('home')} Nieobecność</div>
+      <div class="small">${st}${ctlTxt}</div>
+      <div class="srow"><label>Tryb ${this._trybSel('z.0.ltryb', z.ltryb, W, '— bez zmiany —')}</label></div>
+      <div class="srow">${this._pctIn('z.0.lpn', z.lpn, 'Nawiew')}${this._pctIn('z.0.lpw', z.lpw, 'Wywiew')}</div>
+      ${!gl ? '<div class="small warn">% działają tylko z trybem z biegiem (np. Ręczny bieg 1).</div>' : ''}
+      ${yb}
+      <div class="small mute">Nikogo w strefie 1: ten tryb i %, bez wietrzenia, cykli i harmonogramu. Ktoś wjedzie: wietrzenie wjazdu i normalny harmonogram. To samo co „Nikogo nie ma” w zakładce Strefy.</div>
+      ${this._flashBox()}
+      <div class="srow"><button class="act" data-saveall ${this._saving || !this._isAdmin() ? 'disabled' : ''}>${this._saving ? 'Zapisuję…' : 'Zapisz w HA'}</button></div>
+    </div>`;
   }
 
   _renderGauge() {
@@ -2412,6 +2482,7 @@ class CompitNanoOneCard extends HTMLElement {
       ${this._renderBar()}
       </div><div class="cc">
       ${this._renderControls()}
+      ${this._renderNieob()}
       </div><div class="cb">
       <div class="flags">${optFlag('harm_akt')}${optFlag('went_aktywna')}${flag('bypass')}${optFlag('bypass_tryb')}${optFlag('sezon')}${optFlag('chlodzenie')}${optFlag('wietrzenie')}${optFlag('urlop')}${optFlag('poza_domem')}${optFlag('nagrzewnica')}${optFlag('rozmrazanie')}${optFlag('gwc')}${optFlag('kominek')}${optFlag('magistrala')}
         ${filtr ? `<span class="flag ${filtrWarn ? 'err' : ''}" data-e="${esc(this._id('filtr'))}">Filtry: ${!BAD.includes(filtr.state) ? esc(filtr.state) : '—'}</span>` : ''}</div>
@@ -2421,14 +2492,17 @@ class CompitNanoOneCard extends HTMLElement {
         ${tile('t_pokoj', 1)}${tile('t_zadana', 1)}${this._zewnTile()}
         ${opt('wilgotnosc', 0)}${opt('co2', 0)}
         ${opt('przeplyw', 0)}${opt('obroty_nawiew', 0)}${opt('obroty_wywiew', 0)}
-        ${opt('t_nagrzewnica', 1)}${opt('t_gwc', 1)}${opt('sprawnosc', 0)}
+        ${opt('t_nagrzewnica', 1)}${opt('t_gwc', 1)}
         ${opt('filtr_dni', 0)}${opt('alarm')}${opt('ostrzezenie')}
         ${opt('godziny_pracy', 0)}${opt('wersja_nano')}
       </div>
       ${nast ? `<h3 class="rest">Nastawy</h3><div class="grid">${nast}</div>` : ''}
       ${restTiles ? `<h3 class="rest">Pozostałe z ESP (${rest.length})</h3><div class="grid">${restTiles}</div>` : ''}
       </div></div>
-      <div class="effnote">Sprawność odzysku = (nawiew − czerpnia) / (wywiew − czerpnia)${eff === null ? ': ' + (() => { const miss = [['t_czerpnia', 'czerpni'], ['t_nawiew', 'nawiewu'], ['t_wywiew', 'wywiewu']].filter(([k]) => num(this._st(k)) === null).map(([, n]) => n); return miss.length ? 'brak czujnika ' + miss.join(', ') : 'za mała różnica temperatur'; })() : ': <b>' + Math.round(eff) + '%</b>'}</div>
+      <div class="effnote">${(() => { const e = this._effNow(); const nw = num(this._st('t_nawiew')) !== null; const ww = num(this._st('t_wywiew')) !== null;
+        return 'Sprawność odzysku = ' + (nw ? '(nawiew − czerpnia) / (wywiew − czerpnia)' : '(wywiew − wyrzut) / (wywiew − czerpnia)') + (ww ? '' : ', wywiew = temp. w pokoju')
+          + (e.v === null ? ': ' + (e.why || e.txt) : ': <b>' + Math.round(e.v) + '%</b>' + (e.how ? ' (' + e.how + ')' : ''))
+          + ' · Odzysk ciepła = 0,34 × m³/h × różnica temperatur'; })()}</div>
       ${missing === REKU_KEYS.length ? `<div class="warnbox">Nie widzę żadnej encji z prefiksem <code>${esc(this._prefix)}</code>. Sprawdź <code>prefix:</code> w karcie albo listę encji w zakładce Diagnostyka.</div>` : ''}`;
   }
 

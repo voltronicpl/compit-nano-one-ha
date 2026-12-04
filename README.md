@@ -18,6 +18,8 @@ Podgląd jest zrobiony na przykładowych wartościach.
 - dolny pasek: PROGRAM, BYPASS, SEZON, FILTR
 - schemat centrali: czerpnia, nawiew, wywiew, wyrzutnia, kręcące się wentylatory z % wysterowania, stan bypassu
 - sprawność odzysku (z encji `sprawnosc_odzysku`, a jak jej nie ma, liczona z temperatur)
+- **(v2.14) kafle SPRAWNOŚĆ (pod wywiewem) i ODZYSK (pod wyrzutem)** na schemacie. Sprawność = (nawiew − czerpnia) / (wywiew − czerpnia), a bez czujnika nawiewu (wywiew − wyrzut) / (wywiew − czerpnia); bez czujnika wywiewu bierze temp. w pokoju. Odzysk ciepła w W = 0,34 × przepływ m³/h × różnica temperatur, liczy ESP (YAML v1.9) z `number.<prefix>_wydajnosc_max_centrali` (m³/h z tabliczki AERO) × % wentylatora. Dopóki nie wpiszesz m³/h, kafel pokazuje „wpisz m³/h”.
+- **(v2.14) rubryczka Nieobecność**: tryb oraz % nawiewu i wywiewu wpisywane cyfrowo na czas, gdy nikogo nie ma w strefie 1. To te same ustawienia co „Nikogo nie ma w strefie” w zakładce Strefy, działa przez sterownik HA: nikogo nie ma → ten tryb i %, bez wietrzenia, cykli i harmonogramu; ktoś wjedzie → wietrzenie wjazdu i normalny harmonogram. Po zmianie kliknij *Zapisz w HA*.
 - bieg, tryb, bieg zadany, harmonogram, temp. pokojowa i zadana, wilgotność, CO₂, przepływ, obroty, nagrzewnica, GWC, kominek, filtry, alarm, ostrzeżenie, godziny pracy, wersja Nano One
 - **Pozostałe z ESP**: każda inna encja z tym samym prefiksem, której karta nie zna z nazwy, pokazuje się sama jako kafel. Jak dodasz coś w YAML-u, pojawi się w karcie bez aktualizacji karty.
 
@@ -167,6 +169,8 @@ Surowa ramka (`ostatnia_ramka`) to tekst HEX, np. `A9 10 35 63 … 23`. Może by
 | `harmonogram` | `sensor.<prefix>_harmonogram` | Harmonogram |
 | `bieg_zadany` | `sensor.<prefix>_bieg_zadany` | Bieg zadany |
 | `sprawnosc` | `sensor.<prefix>_sprawnosc_odzysku` | Sprawność odzysku |
+| `odzysk` | `sensor.<prefix>_odzysk_ciepla` | Odzysk ciepła (W, YAML v1.9) |
+| `wyd_max` | `number.<prefix>_wydajnosc_max_centrali` | Wydajność max centrali (m³/h, YAML v1.9) |
 | `godziny_pracy` | `sensor.<prefix>_godziny_pracy` | Godziny pracy |
 | `wersja_nano` | `sensor.<prefix>_wersja_nano_one` | Wersja Nano One |
 | `sezon` | `sensor.<prefix>_sezon` | Sezon |
@@ -252,6 +256,7 @@ Encje diagnostyczne i konfiguracyjne (`entity_category` w ESPHome) nie trafiają
 
 ## Wersje
 
+- **v2.14** – kafle Sprawność i Odzysk ciepła na schemacie (pod Wywiewem i Wyrzutem), rubryczka Nieobecność w zakładce Rekuperator (tryb + % nawiewu/wywiewu, gdy nikogo nie ma w strefie 1), pod YAML v1.9 (`sprawnosc_odzysku`, `odzysk_ciepla`, `wydajnosc_max_centrali`).
 - **v2.13** – wietrzenie kończy się na serwerze HA: skrypt sam włącza wietrzenie i po czasie przywraca tryb sprzed (`input_text.rekuperacja_tryb_przed`), automatyka „Rekuperacja – koniec wietrzenia” pilnuje końca także po „przerwij” i restarcie HA; sterownik zawsze wyłącza `switch.nano_one_wietrzenie` po wietrzeniu (wcześniej mógł to pominąć).
 - **v2.12** – jedna encja do wietrzenia: `script.wietrzenie_timer` („Wietrzenie timer”), wywołanie włącza wietrzenie na czas ze Stref i samo gaśnie, ponowne liczy od nowa; usunięte `input_button.rekuperacja_wietrzenie_teraz` i `input_boolean.rekuperacja_wietrzenie_przycisk`, schowane wewnętrzne przełączniki wietrzenia.
 - **v2.11** – wietrzenia (przycisk, wjazd, wyjazd) gasną po czasie niezawodnie: sterownik co minutę liczy czas od włączenia zamiast licznika „for:”, który HA gubił przy przeładowaniu; przełącznik `input_boolean.rekuperacja_wietrzenie_przycisk` nazywa się w HA „Wietrzenie” i jest gotowym przyciskiem, który sam gaśnie; w karcie godzina końca wietrzenia.
