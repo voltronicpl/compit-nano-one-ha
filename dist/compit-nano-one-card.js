@@ -21,7 +21,7 @@
  * Jesli encji nie ma w podanej domenie, karta szuka tej samej koncowki w innych domenach.
  */
 (() => {
-const VERSION = 'v2.15';
+const VERSION = 'v2.16';
 // v2.15: ODZYSK zawsze w W - bez encji z ESP liczy karta: 0,34 x 300 m3/h (albo wydajnosc z ESP) x % wentylatora x roznica temperatur
 // v2.14: kafelki Sprawnosc (pod Wywiewem) i Odzysk ciepla (pod Wyrzutem) na schemacie + rubryczka "Nieobecnosc"
 //        w zakladce Rekuperator (skrot do "nikogo nie ma w strefie 1" sterownika: tryb + % nawiewu / wywiewu)
@@ -45,6 +45,9 @@ const BTN_BOOL = 'input_boolean.rekuperacja_wietrzenie_przycisk';   // v2.10-v2.
 const WYJ_BOOL = 'input_boolean.rekuperacja_wietrzenie_wyjazd';
 // v2.8: sezon lato/zima (ON = lato), przelaczany przez sterownik wg temp. zewnetrznej
 const LATO_BOOL = 'input_boolean.rekuperacja_lato';
+// v2.16: nieobecnosc z opoznieniem (GPS na chwile wyskoczy ze strefy -> nic sie nie dzieje) + zrodlo decyzji sterownika
+const NIEOB_BOOL = 'input_boolean.rekuperacja_nieobecnosc';
+const ZRODLO_TXT = 'input_text.rekuperacja_zrodlo';
 const TZK = ['t_reczna', 't_dzien', 't_noc', 't_poza'];
 const TRG = [['l', 'Tylko światło'], ['w', 'Tylko woda'], ['lw', 'Światło i woda naraz']];
 const LS_CFG = 'compit-nano-one-plan';
@@ -873,7 +876,11 @@ class CompitNanoOneCard extends HTMLElement {
     const gl = !!this._gearOf(z.ltryb);
     let st;
     if (!z.on || !c.phones.length) st = '<span class="warn">Strefa 1 albo telefony nie są ustawione – ustaw w zakładce Strefy.</span>';
-    else st = n > 0 ? `teraz: <b>ktoś jest</b> (${n} tel. w strefie 1)` : 'teraz: <b class="aon">nikogo nie ma – Nieobecność</b>';
+    else {
+      const nb = this._hass.states[NIEOB_BOOL];
+      st = n > 0 ? `teraz: <b>ktoś jest</b> (${n} tel. w strefie 1)` : nb && nb.state === 'off'
+        ? `teraz: nikogo w strefie 1 – Nieobecność po ${esc(z.odj)} min` : 'teraz: <b class="aon">nikogo nie ma – Nieobecność</b>';
+    }
     const ctlTxt = !ctl ? ' · <span class="warn">sterownik jeszcze nie zapisany</span>' : ctl.state === 'on' ? '' : ' · <span class="warn">sterownik wył. (włącz „Strefa” w PROGRAM)</span>';
     const yb = c.wyj.on ? `<div class="small warn">Uwaga: włączone „Wietrzenie po wyjeździe” (${esc(c.wyj.min)} min) – zaraz po wyjeździe najpierw wietrzy. Bez wietrzenia: odznacz.</div>
       <label class="tgl small"><input type="checkbox" data-bind="wyj.on" data-rr checked> Wietrzenie po wyjeździe</label>` : '';
@@ -1069,7 +1076,7 @@ class CompitNanoOneCard extends HTMLElement {
 
   _defCfg() {
     const h = (this._hass && this._hass.config) || {};
-    const z = (on, r) => ({ on, lat: h.latitude || 52.2297, lon: h.longitude || 21.0122, r, wiet: true, ltryb: '', lpn: '', lpw: '' });
+    const z = (on, r) => ({ on, lat: h.latitude || 52.2297, lon: h.longitude || 21.0122, r, wiet: true, ltryb: '', lpn: '', lpw: '', odj: 10, wjmin: 20 });
     const base = {};
     ['n1', 'w1', 'n2', 'w2', 'n3', 'w3'].forEach((k) => { const v = num(this._st('p_' + k)); base[k] = v === null ? '' : Math.round(v); });
     return {
@@ -1264,6 +1271,8 @@ class CompitNanoOneCard extends HTMLElement {
     }).join('');
   }
 
+  _odj() { return Math.max(1, Math.round(this._n(this._draft && this._draft.z[0].odj) || 10)); }
+
   _ruleConds(r) { return r.conds.filter((x) => x.e && /^[a-z_]+\.[a-z0-9_]+$/.test(x.e)); }
 
   // ---- lustro logiki sterownika w karcie (do "teraz steruje" i podgladu) ----
@@ -1280,7 +1289,8 @@ class CompitNanoOneCard extends HTMLElement {
     if (!this._draft || !this._hass) return null;
     const c = this._draft, W = this._wt();
     const cnt = [0, 1].map((i) => c.phones.filter((id) => this._phoneInfo(id).inZ[i]).length);
-    const home = !c.z[0].on || !c.phones.length || cnt[0] > 0;
+    const nb = this._hass.states[NIEOB_BOOL];
+    const home = !c.z[0].on || !c.phones.length || cnt[0] > 0 || (!!nb && nb.state === 'off');
     const d = new Date(), mins = d.getHours() * 60 + d.getMinutes(), night = this._isNight(mins);
     const bb = this._hass.states[TIMER];
     if (bb && bb.state === 'on') return this._btnTgt(W);
@@ -1352,7 +1362,7 @@ class CompitNanoOneCard extends HTMLElement {
       + `{% if Z[0][0] and distance(la, lo, Z[0][1], Z[0][2]) * 1000 <= Z[0][3] %}{% set ns.c0 = ns.c0 + 1 %}{% endif %}`
       + `{% if Z[1][0] and distance(la, lo, Z[1][1], Z[1][2]) * 1000 <= Z[1][3] %}{% set ns.c1 = ns.c1 + 1 %}{% endif %}`
       + `{% endif %}{% endfor %}`
-      + `{% set home = (not Z[0][0]) or ${c.phones.length} == 0 or ns.c0 > 0 %}`
+      + `{% set home = (not Z[0][0]) or ${c.phones.length} == 0 or ns.c0 > 0 or states('${NIEOB_BOOL}') == 'off' %}`
       + `{% set mins = now().hour * 60 + now().minute %}`
       + `{% set night = ${nf > nt ? `(mins >= ${nf} or mins < ${nt})` : `(mins >= ${nf} and mins < ${nt})`} %}`
       + `{% set out = namespace(t=none) %}`
@@ -1463,7 +1473,7 @@ class CompitNanoOneCard extends HTMLElement {
     const ruleEnts = [...new Set(c.rules.filter((r) => r.on).flatMap((r) => this._ruleConds(r).map((x) => x.e)))];
     const trig = [
       { platform: 'time_pattern', minutes: '/1' },
-      { platform: 'homeassistant', event: 'start' },
+      { platform: 'homeassistant', event: 'start', id: 'start' },
       { platform: 'state', entity_id: WIET_BOOL },
       { platform: 'state', entity_id: TIMER },
     ];
@@ -1484,14 +1494,18 @@ class CompitNanoOneCard extends HTMLElement {
     }
     if (c.phones.length && c.z[0].on) {
       trig.push({ platform: 'template', id: 'wjazd1', value_template: this._countTpl(0) + '{{ ns.n > 0 }}' });
-      trig.push({ platform: 'template', id: 'wyjazd', value_template: this._countTpl(0) + '{{ ns.n == 0 }}', for: { minutes: 1 } });
+      trig.push({ platform: 'template', id: 'wyjazd', value_template: this._countTpl(0) + '{{ ns.n == 0 }}', for: { minutes: this._odj() } });
     }
     if (c.phones.length && c.z[1].on) trig.push({ platform: 'template', id: 'wjazd2', value_template: this._countTpl(1) + '{{ ns.n > 0 }}' });
     const bon = { service: 'input_boolean.turn_on', target: { entity_id: WIET_BOOL } };
     const boff = { service: 'input_boolean.turn_off', target: { entity_id: WIET_BOOL } };
     const yon = { service: 'input_boolean.turn_on', target: { entity_id: WYJ_BOOL } };
     const yoff = { service: 'input_boolean.turn_off', target: { entity_id: WYJ_BOOL } };
-    const ch = [{ conditions: [{ condition: 'trigger', id: 'wyjazd' }], sequence: wyjOn ? [boff, yon] : [boff] }];
+    const non = { service: 'input_boolean.turn_on', target: { entity_id: NIEOB_BOOL }, continue_on_error: true };
+    const noff = { service: 'input_boolean.turn_off', target: { entity_id: NIEOB_BOOL }, continue_on_error: true };
+    const ch = [{ conditions: [{ condition: 'trigger', id: 'wyjazd' }], sequence: wyjOn ? [non, boff, yon] : [non, boff] }];
+    // v2.16: po restarcie HA ktos jest w strefie -> nieobecnosc off (bez wietrzenia)
+    if (c.phones.length && c.z[0].on) ch.push({ conditions: [{ condition: 'trigger', id: 'start' }, { condition: 'template', value_template: this._countTpl(0) + `{{ ns.n > 0 and is_state('${NIEOB_BOOL}', 'on') }}` }], sequence: [noff] });
     if (wyjOn) {
       ch.push({ conditions: [{ condition: 'trigger', id: 'wjazd1' }, { condition: 'state', entity_id: WYJ_BOOL, state: 'on' }], sequence: [yoff] });
     }
@@ -1510,8 +1524,12 @@ class CompitNanoOneCard extends HTMLElement {
         if (seq.length) ch.push({ conditions: [{ condition: 'trigger', id: 'sez_chg' }, { condition: 'state', entity_id: LATO_BOOL, state: st }], sequence: this._lockSeq(this._wt()).concat(seq) });
       });
     }
-    if (c.z[0].wiet && (Number(c.wiet.min) || 0) > 0) ch.push({ conditions: [{ condition: 'trigger', id: 'wjazd1' }], sequence: [bon] });
+    // v2.16: wietrzenie wjazdu tylko po nieobecnosci dluzszej niz z.0.wjmin (liczone od wyjscia, czyli + opoznienie wyjazdu)
+    const wjSec = Math.max(0, this._n(c.z[0].wjmin) || 0) * 60 - this._odj() * 60;
+    if (c.z[0].wiet && (Number(c.wiet.min) || 0) > 0) ch.push({ conditions: [{ condition: 'trigger', id: 'wjazd1' },
+      { condition: 'template', value_template: `{{ is_state('${NIEOB_BOOL}', 'on') and (as_timestamp(now()) - as_timestamp(states.${NIEOB_BOOL}.last_changed, 0)) >= ${wjSec} }}` }], sequence: [bon] });
     if (c.z[1].wiet && (Number(c.wiet.min) || 0) > 0) ch.push({ conditions: [{ condition: 'trigger', id: 'wjazd2' }], sequence: [bon] });
+    if (c.phones.length && c.z[0].on) ch.push({ conditions: [{ condition: 'trigger', id: 'wjazd1' }], sequence: [noff] });
     const ifDo = (cond, seq) => ({ if: [{ condition: 'template', value_template: cond }], then: seq });
     // v2.11: wylaczanie wietrzen po czasie liczone co minute z last_changed przelacznika
     // (licznik "for:" HA gubil przy kazdym przeladowaniu automatyki / restarcie)
@@ -1526,6 +1544,10 @@ class CompitNanoOneCard extends HTMLElement {
       ...expire,
       { variables: { t: this._ctlTpl(W) } },
       { condition: 'template', value_template: '{{ t is mapping }}' },
+      // v2.16: zrodlo decyzji do input_text (widac w logu karty, kto i czemu przestawil)
+      { variables: { zr: "{{ (t.src ~ (' -> ' ~ t.tryb if t.tryb is string and t.tryb != '' else '') ~ (' ' ~ t.pn ~ '/' ~ t.pw ~ ' %' if t.pn is number else ''))[:250] }}" } },
+      ifDo(`{{ states('${ZRODLO_TXT}') not in ['unknown', 'unavailable'] and states('${ZRODLO_TXT}') != zr }}`,
+        [{ service: 'input_text.set_value', target: { entity_id: ZRODLO_TXT }, data: { value: '{{ zr }}' }, continue_on_error: true }]),
       // v2.13: przy wietrzeniu zapamietaj tryb sprzed (przywraca automatyka "koniec wietrzenia")
       { if: [{ condition: 'template', value_template: `{{ t.src in ${this._jl(AIR_SRC)} }}` }], then: this._saveSeq(W).length ? this._saveSeq(W) : [{ variables: {} }] },
       { variables: {
@@ -1566,6 +1588,27 @@ class CompitNanoOneCard extends HTMLElement {
     if (!list.some((x) => x.id === LATO_BOOL.split('.')[1] || x.name === 'Rekuperacja lato')) {
       await this._hass.callWS({ type: 'input_boolean/create', name: 'Rekuperacja lato', icon: 'mdi:weather-sunny' });
       this._pushLog({ t: new Date(), e: 'karta', s: 'Dodano przełącznik ' + LATO_BOOL });
+    }
+  }
+
+  // v2.16: przelacznik nieobecnosci (ukryty) + tekst zrodla decyzji sterownika
+  async _ensureV216() {
+    if (!this._hass.states[NIEOB_BOOL]) {
+      let list = [];
+      try { list = await this._hass.callWS({ type: 'input_boolean/list' }) || []; } catch (e) { list = []; }
+      if (!list.some((x) => x.id === NIEOB_BOOL.split('.')[1] || x.name === 'Rekuperacja nieobecnosc')) {
+        await this._hass.callWS({ type: 'input_boolean/create', name: 'Rekuperacja nieobecnosc', icon: 'mdi:home-export-outline' });
+        this._pushLog({ t: new Date(), e: 'karta', s: 'Dodano przełącznik ' + NIEOB_BOOL });
+      }
+    }
+    try { await this._hass.callWS({ type: 'config/entity_registry/update', entity_id: NIEOB_BOOL, hidden_by: 'user' }); } catch (e) { /* zostaje widoczny */ }
+    if (!this._hass.states[ZRODLO_TXT]) {
+      let list = [];
+      try { list = await this._hass.callWS({ type: 'input_text/list' }) || []; } catch (e) { list = []; }
+      if (!list.some((x) => x.id === ZRODLO_TXT.split('.')[1] || x.name === 'Rekuperacja zrodlo')) {
+        await this._hass.callWS({ type: 'input_text/create', name: 'Rekuperacja zrodlo', icon: 'mdi:source-branch', min: 0, max: 255 });
+        this._pushLog({ t: new Date(), e: 'karta', s: 'Dodano ' + ZRODLO_TXT });
+      }
     }
   }
 
@@ -1647,6 +1690,7 @@ class CompitNanoOneCard extends HTMLElement {
       }
       await this._ensureWietBool();
       await this._ensureTxt();
+      await this._ensureV216();
       await this._ensureTimer(cfg);
       done.push('Wietrzenie timer (' + TIMER + ')');
       if (cfg.wyj.on) { await this._ensureWyjBool(); done.push('przełącznik wietrzenia po wyjeździe'); }
@@ -1692,7 +1736,7 @@ class CompitNanoOneCard extends HTMLElement {
     } catch (e) { /* brak */ }
     try {
       const bl = await this._hass.callWS({ type: 'input_boolean/list' }) || [];
-      for (const eid of [WIET_BOOL, WYJ_BOOL, LATO_BOOL, BTN_BOOL]) {
+      for (const eid of [WIET_BOOL, WYJ_BOOL, LATO_BOOL, BTN_BOOL, NIEOB_BOOL]) {
         const b = bl.find((x) => x.id === eid.split('.')[1]);
         if (b) await this._hass.callWS({ type: 'input_boolean/delete', input_boolean_id: b.id });
       }
@@ -2107,8 +2151,11 @@ class CompitNanoOneCard extends HTMLElement {
         <div class="sublbl">1. Wjazd do strefy (pierwszy telefon)</div>
         <div class="srow"><label class="tgl"><input type="checkbox" data-bind="z.0.wiet" data-rr ${z.wiet ? 'checked' : ''}> Wietrzenie</label>
           ${this._numIn('wiet.min', c.wiet.min, 'na', 'min')}${this._pctIn('wiet.pn', c.wiet.pn, 'Nawiew')}${this._pctIn('wiet.pw', c.wiet.pw, 'Wywiew')}
+          ${this._numIn('z.0.wjmin', z.wjmin, 'tylko po nieobecności dłuższej niż', 'min')}
           ${wb ? `<span class="small ${wb.state === 'on' ? 'aon' : 'mute'}">${wb.state === 'on' ? 'teraz WŁ.' : 'wył.'}</span>` : ''}</div>
         <div class="sublbl">2. Wyjazd ze strefy (ostatni telefon wyszedł)</div>
+        <div class="srow">${this._numIn('z.0.odj', z.odj, 'Uznaj wyjazd dopiero po', 'min')}<span class="small mute">poza strefą (GPS skacze – krótsze wyjścia nic nie zmieniają)</span>
+          ${this._hass.states[NIEOB_BOOL] ? `<span class="small ${this._hass.states[NIEOB_BOOL].state === 'on' ? 'aon' : 'mute'}">${this._hass.states[NIEOB_BOOL].state === 'on' ? 'nieobecność WŁ.' : 'nieobecność wył.'}</span>` : ''}</div>
         <div class="srow"><label class="tgl"><input type="checkbox" data-bind="wyj.on" data-rr ${c.wyj.on ? 'checked' : ''}> Wietrzenie po wyjeździe</label>
           ${this._numIn('wyj.min', c.wyj.min, 'na', 'min')}${this._pctIn('wyj.pn', c.wyj.pn, 'Nawiew')}${this._pctIn('wyj.pw', c.wyj.pw, 'Wywiew')}
           ${yb ? `<span class="small ${yb.state === 'on' ? 'aon' : 'mute'}">${yb.state === 'on' ? 'teraz WŁ.' : 'wył.'}</span>` : ''}</div>
@@ -2726,7 +2773,12 @@ class CompitNanoOneCard extends HTMLElement {
     this._fullStat = 'pobieram ' + hours + ' h historii…';
     this._render();
     const pre = this._prefix + '_';
-    const ids = this._prefIds();
+    if (!this._draft) { try { await this._loadCfg(); } catch (e) { /* bez cfg */ } }
+    // v2.16: do logu ida tez encje sterownika (zrodlo decyzji, przelaczniki, skrypt, telefony, czujniki, reguly)
+    const d = this._draft;
+    const ctlIds = [ZRODLO_TXT, NIEOB_BOOL, WIET_BOOL, WYJ_BOOL, LATO_BOOL, TIMER, TXT_PRZED].concat(this._autoEnts(),
+      d ? d.phones.concat(this._trgEnts(d.trg.le), this._trgEnts(d.trg.we), d.rules.flatMap((r) => this._ruleConds(r).map((x) => x.e))) : []);
+    const ids = [...new Set(this._prefIds().concat(ctlIds.filter((id) => this._hass.states[id])))];
     const name = (id) => { const k = Object.keys(DEFAULT_E).find((x) => this._id(x) === id); return k ? DEFAULT_E[k][2] : (this._hass.states[id].attributes.friendly_name || id); };
     const now = new Date();
     const head = [
