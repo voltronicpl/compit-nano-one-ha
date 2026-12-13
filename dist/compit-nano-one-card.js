@@ -1,5 +1,5 @@
 /*
- * compit-nano-one-card  v2.15
+ * compit-nano-one-card  v2.17
  * Karta Home Assistant dla rekuperacji sterowanej przez Compit Nano One (RS485, protokol C14),
  * czytanej przez ESP z ESPHome. Jeden plik, bez zaleznosci.
  *
@@ -21,7 +21,35 @@
  * Jesli encji nie ma w podanej domenie, karta szuka tej samej koncowki w innych domenach.
  */
 (() => {
-const VERSION = 'v2.16';
+const VERSION = 'v2.17';
+// v2.17: wlasna ikonka rekuperacji (obudowa + wymiennik krzyzowy + 2 strumienie) - zestaw ikon compit:rekuperacja
+//        dla HA (panel w lewym pasku, mozna jej uzyc wszedzie w HA) + logo w naglowku karty
+const REKU_PATH = 'M17.60 8.75 L17.60 9.90 L20.20 8 L17.60 6.10 L17.60 7.25 L16.60 7.25 L16.60 7.76 L16.32 7.42 L15.14 8.41 L16.21 9.47 L17.07 8.75ZM7.42 7.28 L7.20 7.25 L4.60 7.25 L4.60 8.75 L6.93 8.75 L7.79 9.47 L8.86 8.41 L7.68 7.42ZM3.33 4.51 L2.88 4.88 L2.51 5.33 L2.23 5.85 L2.06 6.41 L2 7 L2 17 L2.06 17.59 L2.23 18.15 L2.51 18.67 L2.88 19.12 L3.33 19.49 L3.85 19.77 L4.41 19.94 L5 20 L19 20 L19.59 19.94 L20.15 19.77 L20.67 19.49 L21.12 19.12 L21.49 18.67 L21.77 18.15 L21.94 17.59 L22 17 L22 7 L21.94 6.41 L21.77 5.85 L21.49 5.33 L21.12 4.88 L20.67 4.51 L20.15 4.23 L19.59 4.06 L19 4 L5 4 L4.41 4.06 L3.85 4.23ZM19.92 6.08 L20.08 6.28 L20.20 6.50 L20.28 6.75 L20.30 7 L20.30 17 L20.28 17.25 L20.20 17.50 L20.08 17.72 L19.92 17.92 L19.72 18.08 L19.50 18.20 L19.25 18.28 L19 18.30 L5 18.30 L4.75 18.28 L4.50 18.20 L4.28 18.08 L4.08 17.92 L3.92 17.72 L3.80 17.50 L3.72 17.25 L3.70 17 L3.70 7 L3.72 6.75 L3.80 6.50 L3.92 6.28 L4.08 6.08 L4.28 5.92 L4.50 5.80 L4.75 5.72 L5 5.70 L19 5.70 L19.25 5.72 L19.50 5.80 L19.72 5.92ZM12 6.54 L6.54 12 L12 17.46 L17.46 12ZM14.35 11.01 L13.29 9.95 L12 11.02 L10.71 9.95 L12 8.66 L15.34 12 L14.35 12.99 L13.17 12ZM10.71 14.05 L12 12.98 L13.29 14.05 L12 15.34 L10.11 13.45ZM10.83 12 L9.65 12.99 L8.66 12 L9.65 11.01ZM7.27 16.75 L7.42 16.72 L7.62 16.62 L8.86 15.59 L7.79 14.53 L6.93 15.25 L4.60 15.25 L4.60 16.75ZM17.60 17.90 L20.20 16 L17.60 14.10 L17.60 15.25 L17.07 15.25 L16.21 14.53 L15.14 15.59 L16.32 16.58 L16.60 16.24 L16.60 16.75 L17.60 16.75Z';
+const REKU_ICON = 'compit:rekuperacja';
+const OLD_SB_ICON = 'mdi:air-filter';
+const rekuSvg = (cls) => `<svg viewBox="0 0 24 24" class="ico ${cls || ''}"><path fill="currentColor" d="${REKU_PATH}"/></svg>`;
+(() => {
+  window.customIcons = window.customIcons || {};
+  if (!window.customIcons.compit) {
+    window.customIcons.compit = {
+      getIcon: async (name) => ({ path: REKU_PATH, viewBox: '0 0 24 24' }),
+      getIconList: async () => [{ name: 'rekuperacja', keywords: ['rekuperator', 'rekuperacja', 'wentylacja', 'recuperator', 'hrv', 'compit'] }],
+    };
+  }
+  // pasek boczny HA rysuje sie zanim karta sie zaladuje: ha-icon z compit: zostaje pusty (legacy) - odswiezamy go
+  const fix = (root, depth) => {
+    if (!root || depth > 14) return;
+    root.querySelectorAll('*').forEach((el) => {
+      if (el.tagName === 'HA-ICON' && typeof el.icon === 'string' && el.icon.startsWith('compit:') && el._legacy) {
+        const ic = el.icon; el._legacy = false; el.icon = ''; setTimeout(() => { el.icon = ic; }, 0);
+      }
+      if (el.shadowRoot) fix(el.shadowRoot, depth + 1);
+    });
+  };
+  const run = () => { try { fix(document, 0); } catch (e) { /* nic */ } };
+  [0, 500, 2000, 6000].forEach((t) => setTimeout(run, t));
+  window.addEventListener('location-changed', () => setTimeout(run, 300));
+})();
 // v2.15: ODZYSK zawsze w W - bez encji z ESP liczy karta: 0,34 x 300 m3/h (albo wydajnosc z ESP) x % wentylatora x roznica temperatur
 // v2.14: kafelki Sprawnosc (pod Wywiewem) i Odzysk ciepla (pod Wyrzutem) na schemacie + rubryczka "Nieobecnosc"
 //        w zakladce Rekuperator (skrot do "nikogo nie ma w strefie 1" sterownika: tryb + % nawiewu / wywiewu)
@@ -532,7 +560,7 @@ class CompitNanoOneCard extends HTMLElement {
       <style>${CSS}</style>
       <ha-card class="${this._config.theme === 'light' ? 'light' : 'dark'}">
         <div class="head">
-          <div class="brand">${ico('wind', 'big')}<span class="sep"></span>
+          <div class="brand">${rekuSvg('big')}<span class="sep"></span>
             <div><div class="title">${esc(String(this._config.title).toUpperCase())}</div><div class="sub">COMPIT · C14</div></div></div>
           <div class="badges">
             ${alarmOn ? `<span class="badge err" data-e="${esc(this._id('alarm'))}">⚠ ${esc(alarm.state)}</span>` : ''}
@@ -1764,9 +1792,14 @@ class CompitNanoOneCard extends HTMLElement {
         await this._hass.callWS({ type: 'lovelace/dashboards/update', dashboard_id: d.id, show_in_sidebar: true });
         this._sb = { st: 'ok', fresh: true };
         this._pushLog({ t: new Date(), e: 'karta', s: 'Panel „Rekuperacja” był ukryty – włączony w pasku bocznym' });
+      } else if (d && (!d.icon || d.icon === OLD_SB_ICON)) {
+        // v2.17: stary panel z ikonka mdi:air-filter -> nowa ikonka rekuperacji (wlasna ikonka uzytkownika zostaje)
+        await this._hass.callWS({ type: 'lovelace/dashboards/update', dashboard_id: d.id, icon: REKU_ICON });
+        this._sb = { st: d.show_in_sidebar === false ? 'hidden' : 'ok' };
+        this._pushLog({ t: new Date(), e: 'karta', s: 'Panel „Rekuperacja” – nowa ikonka ' + REKU_ICON + ' (odśwież stronę, F5)' });
       } else if (d) this._sb = { st: d.show_in_sidebar === false ? 'hidden' : 'ok' };
       else if (create) {
-        await this._hass.callWS({ type: 'lovelace/dashboards/create', url_path: SB_URL, title: 'Rekuperacja', icon: 'mdi:air-filter', show_in_sidebar: true, require_admin: false, mode: 'storage' });
+        await this._hass.callWS({ type: 'lovelace/dashboards/create', url_path: SB_URL, title: 'Rekuperacja', icon: REKU_ICON, show_in_sidebar: true, require_admin: false, mode: 'storage' });
         await this._hass.callWS({ type: 'lovelace/config/save', url_path: SB_URL, config: this._sbConfig() });
         this._sb = { st: 'ok', fresh: true };
         this._pushLog({ t: new Date(), e: 'karta', s: 'Dodano panel „Rekuperacja” w lewym pasku (/' + SB_URL + ')' });
@@ -1794,7 +1827,7 @@ class CompitNanoOneCard extends HTMLElement {
     const why = b.st === 'hidden' ? 'Panel „Rekuperacja” istnieje, ale jest ukryty w lewym pasku.'
       : b.st === 'err' ? `HA nie pozwolił dodać panelu: <b>${esc(b.err)}</b>` : 'Nie ma jeszcze panelu „Rekuperacja” w lewym pasku HA.';
     return `<div class="sbbar"><div>${ico('home')} <span>${why}</span> <button class="act" data-sidebar ${this._sbBusy ? 'disabled' : ''}>${b.st === 'hidden' ? 'Pokaż w lewym pasku' : 'Dodaj Rekuperację do lewego paska'}</button></div>
-      ${b.st === 'err' ? `<details><summary>Dodaj ręcznie</summary><div class="small">Ustawienia → Pulpity → <b>+ Dodaj pulpit</b> → Nowy pulpit od zera → tytuł <b>Rekuperacja</b>, ikona <code>mdi:air-filter</code>, zaznacz „Pokaż w pasku bocznym” → Utwórz. Otwórz go → ✎ Edytuj → ⋮ → <b>Edytor kodu</b> i wklej:</div><pre class="pre">${esc(yaml)}</pre></details>` : ''}</div>`;
+      ${b.st === 'err' ? `<details><summary>Dodaj ręcznie</summary><div class="small">Ustawienia → Pulpity → <b>+ Dodaj pulpit</b> → Nowy pulpit od zera → tytuł <b>Rekuperacja</b>, ikona <code>compit:rekuperacja</code>, zaznacz „Pokaż w pasku bocznym” → Utwórz. Otwórz go → ✎ Edytuj → ⋮ → <b>Edytor kodu</b> i wklej:</div><pre class="pre">${esc(yaml)}</pre></details>` : ''}</div>`;
   }
 
 
