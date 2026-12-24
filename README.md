@@ -258,6 +258,7 @@ Encje diagnostyczne i konfiguracyjne (`entity_category` w ESPHome) nie trafiają
 
 ## Wersje
 
+- **v2.18** – strona nie wraca już na górę przy odświeżaniu karty (telefon); pasek zakładek oraz listy ramek i logu pamiętają przewinięcie.
 - **v2.17** – własna ikonka rekuperacji `compit:rekuperacja` (panel w lewym pasku, logo karty, do użycia w całym HA).
 - **v2.16** – opóźnienie wyjazdu (domyślnie 10 min) i wietrzenie wjazdu tylko po nieobecności > 20 min, żeby skok GPS nie odpalał wietrzenia; źródło decyzji sterownika w `input_text.rekuperacja_zrodlo`; encje sterownika w pełnym logu.
 - **v2.15** – ODZYSK zawsze w W: liczony z 300 m³/h (albo `wydajnosc_max_centrali` z ESP) × % wentylatora, bez „wpisz m³/h”; pod YAML v1.10.
